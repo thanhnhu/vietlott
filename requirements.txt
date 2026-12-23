@@ -38,6 +38,7 @@ pandas==2.2.1
 pendulum==3.0.0
 pluggy==1.4.0
     # via pytest
+pysocks==1.7.1
 pytest==8.1.1
 python-dateutil==2.9.0.post0
     # via

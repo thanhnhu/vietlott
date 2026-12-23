@@ -81,7 +81,8 @@ def fetch_wrapper(
                     continue
                 # print(f"proxy: {str_proxy}")
 
-                proxy = { "http": str_proxy, "https": str_proxy }
+                proxy_url = f"{row['Scheme']}://{str_proxy}"
+                proxy = {"http": proxy_url, "https": proxy_url}
 
                 try:
                     res = requests.post(
@@ -130,6 +131,24 @@ def fetch_wrapper(
     return fetch
 
 
+def parse_proxies(html: str) -> pd.DataFrame:
+    """
+    parse free-proxy-list.net page, keep only VN proxies
+    :return: DataFrame with at least columns: IP Address, Port, Scheme
+    """
+    # the page has several tables; the proxy list is the one with 'IP:Port' and 'Protocol' columns
+    tables = pd.read_html(StringIO(html))
+    df = next((t for t in tables if {"IP:Port", "Protocol", "Country"} <= set(t.columns)), None)
+    if df is None:
+        raise ValueError(f"proxy table not found, layout changed? columns={[list(t.columns) for t in tables]}")
+    df = df[df["Country"] == "Vietnam"].copy()
+    df[["IP Address", "Port"]] = df["IP:Port"].str.split(":", n=1, expand=True).reindex(columns=[0, 1])
+    # 'HTTPS' means the proxy can tunnel https, we still talk plain http to the proxy itself
+    # socks schemes need PySocks
+    df["Scheme"] = df["Protocol"].map({"HTTP": "http", "HTTPS": "http", "SOCKS4": "socks4", "SOCKS5": "socks5"})
+    return df.dropna(subset=["Scheme"])
+
+
 def get_proxies(force_refresh: bool = False):
     # cache across workers so the proxy list is scraped once, not per fetch batch
     global _proxies_cache
@@ -141,20 +160,10 @@ def get_proxies(force_refresh: bool = False):
         try:
             resp = requests.get('https://free-proxy-list.net/', timeout=TIMEOUT)
             resp.raise_for_status()
-            # the page has several tables; pick the proxy list (the one with a country 'Code' column)
-            tables = pd.read_html(StringIO(resp.text))
-            df = next(t for t in tables if "Code" in t.columns)
-            # newer layout merges ip and port into a single 'IP:Port' column
-            if "IP Address" not in df.columns and "IP:Port" in df.columns:
-                df[["IP Address", "Port"]] = df["IP:Port"].str.split(":", n=1, expand=True)
-            # df = df[(df['Anonymity'] == 'elite proxy') & (df['Https'] == 'yes') & (df['Code'] == 'VN')]
-            # # sort the 'VN' first
-            # df['Order'] = df['Code'].apply(lambda x: 0 if x == 'VN' else 1)
-            # df = df.sort_values(by='Order').drop('Order', axis=1)
-            # get only VN proxies
-            df = df[(df['Code'] == 'VN')]
+            df = parse_proxies(resp.text)
+            logger.info(f"found {len(df)} VN proxies")
         except Exception as e:
-            logger.error(f"Failed to fetch proxy list: {e}")
+            logger.error(f"Failed to fetch proxy list: {type(e).__name__}: {e}")
             return pd.DataFrame()  # return an empty DataFrame or handle it as needed
         _proxies_cache = df
         return df

@@ -59,6 +59,7 @@ pygments==2.17.2
 pyproject-hooks==1.0.0
     # via build
 pytest==8.1.1
+pysocks==1.7.1
 python-dateutil==2.9.0.post0
     # via
     #   pandas
