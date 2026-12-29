@@ -47,9 +47,12 @@ def fetch_wrapper(
     org_body: dict,
     process_result_fn: Callable,
     cookies: dict,
+    method: str = "POST",
 ):
     """
     return a fn to fetch data for a set of params and body
+    method=POST: send body as json, process_result_fn receives the parsed json
+    method=GET: only send params, process_result_fn receives the html text
     """
 
     def fetch(tasks):
@@ -85,9 +88,10 @@ def fetch_wrapper(
                 proxy = {"http": proxy_url, "https": proxy_url}
 
                 try:
-                    res = requests.post(
+                    res = requests.request(
+                        method,
                         url,
-                        json=body,
+                        json=body if method == "POST" else None,
                         params=params,
                         headers=_headers,
                         cookies=cookies,
@@ -105,12 +109,14 @@ def fetch_wrapper(
                         else:
                             logger.error(
                                 # f"req failed, args={task_data}, code={res.status_code}, headers={_headers}, params={params}, body={body}, res={res.text}, text={res.text[:200]}"
-                                f"req failed, args={task_data}, code={res.status_code}, proxy={str_proxy}, res={res.text}"
+                                f"req failed, args={task_data}, code={res.status_code}, proxy={str_proxy}, res={res.text[:200]}"
                             )
                         add_to_bad_list(str_proxy)
                         continue
                     try:
-                        result = process_result_fn(params, body, res.json(), task_data)
+                        result = process_result_fn(
+                            params, body, res.json() if method == "POST" else res.text, task_data
+                        )
                         results.append(result)
                         logger.debug(f"task {task_id}, proxy={str_proxy} done")
                         break # break the proxy loop

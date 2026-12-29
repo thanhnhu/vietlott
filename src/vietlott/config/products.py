@@ -29,6 +29,7 @@ power655_config = ProductConfig(
     max_value=55,
     size_output=6,
     interval=timedelta(days=2),
+    page_size=15,
     use_cookies=False,
 )
 power645_config = ProductConfig(
@@ -38,6 +39,7 @@ power645_config = ProductConfig(
     max_value=45,
     size_output=6,
     interval=timedelta(days=2),
+    page_size=15,
     use_cookies=False,
 )
 keno_config = ProductConfig(
@@ -47,9 +49,9 @@ keno_config = ProductConfig(
     max_value=45,
     size_output=6,
     interval=timedelta(days=2),
-    default_index_to=24,
+    default_index_to=15,  # ~120 draws per day, 10 draws per page
     num_thread=20,
-    page_size=6,
+    page_size=10,
     use_cookies=False,
 )
 

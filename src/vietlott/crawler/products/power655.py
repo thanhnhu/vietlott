@@ -1,4 +1,5 @@
 import math
+import re
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -13,12 +14,13 @@ from vietlott.config.products import ProductConfig
 from vietlott.crawler import collections_helper
 from vietlott.crawler.products.base import BaseProduct
 from vietlott.crawler.requests_helper import config as requests_config, fetch
-from vietlott.crawler.schema.requests import RequestPower655, ORenderInfoCls
 
 
 class ProductPower655(BaseProduct):
     name = "power_655"
-    url = "https://vietlott.vn/ajaxpro/Vietlott.PlugIn.WebParts.Game655CompareWebPart,Vietlott.PlugIn.WebParts.ashx"
+    url = "https://vietlott.vn/vi/san-pham/power-6-55/ket-qua.html"
+    http_method = "GET"
+    request_headers = requests_config.html_headers
     page_to_run = 1  # roll every 2 days
 
     stored_data_dtype = {
@@ -29,32 +31,7 @@ class ProductPower655(BaseProduct):
         "process_time": str,
     }
 
-    orender_info_default = ORenderInfoCls(
-        SiteId="main.frontend.vi",
-        SiteAlias="main.vi",
-        UserSessionId="",
-        SiteLang="en",
-        IsPageDesign=False,
-        ExtraParam1="",
-        ExtraParam2="",
-        ExtraParam3="",
-        SiteURL="",
-        WebPage=None,
-        SiteName="Vietlott",
-        OrgPageAlias=None,
-        PageAlias=None,
-        RefKey=None,
-        FullPageAlias=None,
-    )
-
-    org_body = RequestPower655(
-        ORenderInfo=orender_info_default,
-        Key="23bbd667",
-        GameDrawId="",
-        ArrayNumbers=[["" for _ in range(18)] for _ in range(5)],
-        CheckMulti=False,
-        PageIndex=0,
-    )
+    org_body = {}
     org_params = {}
 
     product_config: Optional[ProductConfig] = None
@@ -62,32 +39,33 @@ class ProductPower655(BaseProduct):
     def __init__(self):
         super(ProductPower655, self).__init__()
 
-    def process_result(self, params, body, res_json, task_data) -> List[Dict]:
+    def process_result(self, params, body, html, task_data) -> List[Dict]:
         """
-        process 645/655 result
+        process 645/655 result page
         :param params:
         :param body:
-        :param res_json:
+        :param html: html text of the result page
         :param task_data:
         :return: list of dict data {date, id, result, page, process_time}
         """
-        soup = BeautifulSoup(res_json.get("value", {}).get("HtmlContent"), "lxml")
+        table = BeautifulSoup(html, "lxml").select_one(".mg-kq__table table")
+        if table is None:
+            raise ValueError("result table not found, layout changed?")
         data = []
-        for i, tr in enumerate(soup.select("table tr")):
-            if i == 0:
-                continue
-            tds = tr.find_all("td")
-            row = {}
-
-            row["date"] = datetime.strptime(tds[0].text, "%d/%m/%Y").strftime("%Y-%m-%d")
-            row["id"] = tds[1].text
-
-            # last number of special
-            row["result"] = [int(span.text) for span in tds[2].find_all("span") if span.text.strip() != "|"]
-            row["page"] = body.get("PageIndex", -1)
-            row["process_time"] = datetime.now().isoformat()
-
-            data.append(row)
+        for tr in table.select("tbody tr"):
+            # 1st cell: 'Kỳ QSMT: #01442', 2nd cell: 'Thứ 7, Ngày 26.12.2026'
+            draw_id = re.search(r"#(\d+)", tr.find("th").text).group(1)
+            draw_date = re.search(r"\d{2}\.\d{2}\.\d{4}", tr.find("td").text).group()
+            data.append(
+                {
+                    "date": datetime.strptime(draw_date, "%d.%m.%Y").strftime("%Y-%m-%d"),
+                    "id": draw_id,
+                    # last number of 655 is the special one
+                    "result": [int(ball.text) for ball in tr.select(".mg-ball")],
+                    "page": task_data["body"]["PageIndex"],
+                    "process_time": datetime.now().isoformat(),
+                }
+            )
         return data
 
     def crawl(self, run_date_str: str, index_from: int = 0, index_to: int = 1):
@@ -114,7 +92,8 @@ class ProductPower655(BaseProduct):
                 {
                     "task_id": i,
                     "task_data": {
-                        "params": {},
+                        # PageIndex is 0-based, while page on the website is 1-based
+                        "params": {"page": i + 1} if self.http_method == "GET" else {},
                         "body": {"PageIndex": i},
                         "run_date_str": run_date_str,
                     },
@@ -129,11 +108,12 @@ class ProductPower655(BaseProduct):
         )
         fetch_fn = fetch.fetch_wrapper(
             self.url,
-            requests_config.headers,
+            self.request_headers,
             self.org_params,
             cattrs.unstructure(self.org_body),
             self.process_result,
             self.cookies,
+            method=self.http_method,
         )
 
         results = pool.map(fetch_fn, tasks)
@@ -151,7 +131,7 @@ class ProductPower655(BaseProduct):
         if len(list_data) == 0:
             logger.info("No results")
             return
-        df_crawled = pd.DataFrame(list_data)
+        df_crawled = pd.DataFrame(list_data).drop_duplicates(subset="id")
         logger.info(
             f'crawled data date: min={df_crawled["date"].min()}, max={df_crawled["date"].max()}'
             + f' id min={df_crawled["id"].min()}, max={df_crawled["id"].max()}'

@@ -1,70 +1,45 @@
-from typing import List, Dict
+import re
+from datetime import datetime
+from typing import Dict, List
 
-import pendulum
 from bs4 import BeautifulSoup
 
 from vietlott.crawler.products.power655 import ProductPower655
-from vietlott.crawler.schema.requests import Keno
+
+
+def _label(count: int, name_high: str, name_low: str) -> str:
+    """label of a 20-number draw, e.g. count=12 even numbers -> 'Even (12)', count=8 -> 'Odd (12)'"""
+    if count == 10:
+        return "Draw"
+    return f"{name_high} ({count})" if count > 10 else f"{name_low} ({20 - count})"
 
 
 class ProductKeno(ProductPower655):
     name = "keno"
-    url = "https://vietlott.vn/ajaxpro/Vietlott.PlugIn.WebParts.GameKenoCompareWebPart,Vietlott.PlugIn.WebParts.ashx"
+    url = "https://vietlott.vn/vi/san-pham/keno/ket-qua.html"
 
-    org_body = Keno(
-        DrawDate="",
-        GameDrawNo="",
-        GameId="6",
-        ORenderInfo=ProductPower655.orender_info_default,
-        OddEven=2,
-        PageIndex=1,
-        ProcessType=0,
-        TotalRow=112453,
-        UpperLower=2,
-        number="",
-    )
-
-    def process_result(self, params, body: dict, res_json: dict, task_data: dict) -> List[Dict]:
-        """process result for keno
-
-        Args:
-            params (dict): _description_
-            body (dict): _description_
-            res_json (dict): _description_
-            task_data (dict): contains keys
-                run_date_str:
-                    date to run (only get this date)
-
-
-        Returns:
-            List[Dict]: _description_
+    def process_result(self, params, body, html, task_data) -> List[Dict]:
         """
-        soup = BeautifulSoup(res_json.get("value", {}).get("HtmlContent"), "lxml")
-        # run_date_str = task_data["run_date_str"]
+        process keno result page
+        :return: list of dict data {date, id, result, big_small, odd_even, page}
+        """
+        rows = BeautifulSoup(html, "lxml").select("tr:has(.kn-kq__balls)")
+        if not rows:
+            raise ValueError("result table not found, layout changed?")
         data = []
-        for i, tr in enumerate(soup.select("table tr")):
-            if i == 0:
-                continue
-            tds = tr.find_all("td")
-            row = {}
-
-            #
-            td_a = tds[0].find_all("a")
-            row["date"] = pendulum.from_format(td_a[0].text, "DD/MM/YYYY").to_date_string()
-
-            # if row["date"] != run_date_str:
-            #     logger.error("wrong date instance %s != %s", row["date"], run_date_str)
-            #     continue
-
-            row["id"] = td_a[1].text
-
-            #
-            row["result"] = [int(span.text) for span in tds[1].find_all("span")]
-
-            #
-            row["big_small"] = tds[2].text
-            row["odd_even"] = tds[3].text
-            row["page"] = body.get("PageIndex", -1)
-
-            data.append(row)
+        for tr in rows:
+            # 1st cell: '#0308297', 2nd cell: 'Thứ 3 Ngày 29.12.2026 - 14:48'
+            draw_date = re.search(r"\d{2}\.\d{2}\.\d{4}", tr.find("td").text).group()
+            result = [int(ball.text) for ball in tr.select(".kn-ball")]
+            data.append(
+                {
+                    "date": datetime.strptime(draw_date, "%d.%m.%Y").strftime("%Y-%m-%d"),
+                    "id": tr.find("th").text.strip(),
+                    "result": result,
+                    # these 2 names are swapped, keep it that way to be consistent with the stored data
+                    "big_small": _label(sum(n % 2 == 0 for n in result), "Even", "Odd"),
+                    "odd_even": _label(sum(n > 40 for n in result), "Great", "Small"),
+                    "page": task_data["body"]["PageIndex"],
+                }
+            )
         return data
